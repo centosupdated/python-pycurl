@@ -16,15 +16,22 @@
 
 Name:           python-%{modname}
 Version:        7.43.0.2
-Release:        3%{?dist}
+Release:        4%{?dist}
 Summary:        A Python interface to libcurl
 
 License:        LGPLv2+ or MIT
 URL:            http://pycurl.sourceforge.net/
 Source0:        https://dl.bintray.com/pycurl/pycurl/pycurl-%{version}.tar.gz
 
+# fix programming mistakes detected by static analyzers
+# upstream pull request: https://github.com/pycurl/pycurl/pull/550
+Patch1:         0001-python-pycurl-7.43.0.2-static-analysis.patch
+
 # drop link-time vs. run-time TLS backend check (#1446850)
 Patch2:         0002-python-pycurl-7.43.0-tls-backend.patch
+
+# fix populating list of decoded strings (#1792213)
+Patch3:         0003-python-pycurl-7.43.0.2-decode-cookie-info.patch
 
 BuildRequires:  gcc
 BuildRequires:  libcurl-devel
@@ -155,6 +162,10 @@ rm -fv tests/fake-curl/libcurl/*.so
 %endif
 
 %changelog
+* Wed Jan 22 2020 Kamil Dudka <kdudka@redhat.com> - 7.43.0.2-4
+- fix populating list of decoded strings (#1792213)
+- fix programming mistakes detected by static analyzers (#1666003)
+
 * Thu Dec 20 2018 Kamil Dudka <kdudka@redhat.com> - 7.43.0.2-3
 - drop build-time (%%check-only) dependency on pyflakes (#1661168)
 
