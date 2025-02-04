@@ -1,42 +1,38 @@
-# python3 is not available on RHEL <= 7
-%if 0%{?fedora} || 0%{?rhel} > 7
-%bcond_without python3
+# test dependencies are not available on el9+
+%if 0%{?fedora}
+%bcond_without tests
 %else
-%bcond_with python3
-%endif
-
-# python2 is not available on RHEL > 7 and not needed on Fedora > 29
-%if 0%{?rhel} > 7 || 0%{?fedora} > 29
-%bcond_with python2
-%else
-%bcond_without python2
+%bcond_with tests
 %endif
 
 %global modname pycurl
 
 Name:           python-%{modname}
-Version:        7.43.0.2
-Release:        4%{?dist}
+Version:        7.45.4
+Release:        2%{?dist}
 Summary:        A Python interface to libcurl
 
-License:        LGPLv2+ or MIT
-URL:            http://pycurl.sourceforge.net/
-Source0:        https://dl.bintray.com/pycurl/pycurl/pycurl-%{version}.tar.gz
-
-# fix programming mistakes detected by static analyzers
-# upstream pull request: https://github.com/pycurl/pycurl/pull/550
-Patch1:         0001-python-pycurl-7.43.0.2-static-analysis.patch
+License:        curl OR LGPL-2.1-or-later
+URL:            http://pycurl.io
+Source0:        %{pypi_source pycurl}
 
 # drop link-time vs. run-time TLS backend check (#1446850)
-Patch2:         0002-python-pycurl-7.43.0-tls-backend.patch
-
-# fix populating list of decoded strings (#1792213)
-Patch3:         0003-python-pycurl-7.43.0.2-decode-cookie-info.patch
+Patch1:         0001-python-pycurl-7.45.1-tls-backend.patch
 
 BuildRequires:  gcc
 BuildRequires:  libcurl-devel
+BuildRequires:  libcurl-full
+BuildRequires:  make
 BuildRequires:  openssl-devel
+BuildRequires:  python3-devel
+BuildRequires:  python3-setuptools
+
+%if %{with tests}
+BuildRequires:  python3-flaky
+BuildRequires:  python3-flask
+BuildRequires:  python3-pytest
 BuildRequires:  vsftpd
+%endif
 
 # During its initialization, PycURL checks that the actual libcurl version
 # is not lower than the one used when PycURL was built.
@@ -47,130 +43,218 @@ BuildRequires:  vsftpd
 %global curlver_h /usr/include/curl/curlver.h
 %global libcurl_ver %(sed %{libcurl_sed} %{curlver_h} 2>/dev/null || echo 0)
 
-%description
+%global _description %{expand:
 PycURL is a Python interface to libcurl. PycURL can be used to fetch
 objects identified by a URL from a Python program, similar to the
 urllib Python module. PycURL is mature, very fast, and supports a lot
-of features.
+of features.}
 
-%if %{with python2}
-%package -n python2-%{modname}
-Summary:        Python interface to libcurl for Python 2
-%{?python_provide:%python_provide python2-%{modname}}
-BuildRequires:  python2-devel
-BuildRequires:  python2-bottle
-BuildRequires:  python2-nose
-Requires:       libcurl%{?_isa} >= %{libcurl_ver}
+%description %_description
 
-Provides:       %{modname} = %{version}-%{release}
-
-%description -n python2-%{modname}
-PycURL is a Python interface to libcurl. PycURL can be used to fetch
-objects identified by a URL from a Python program, similar to the
-urllib Python module. PycURL is mature, very fast, and supports a lot
-of features.
-
-Python 2 version.
-%endif
-
-%if %{with python3}
 %package -n python3-%{modname}
-Summary:        Python interface to libcurl for Python 3
-%{?python_provide:%python_provide python3-%{modname}}
-BuildRequires:  python3-devel
-BuildRequires:  python3-bottle
-BuildRequires:  python3-nose
+Summary:        %{summary}
 Requires:       libcurl%{?_isa} >= %{libcurl_ver}
 
-%description -n python3-%{modname}
-PycURL is a Python interface to libcurl. PycURL can be used to fetch
-objects identified by a URL from a Python program, similar to the
-urllib Python module. PycURL is mature, very fast, and supports a lot
-of features.
-
-Python 3 version.
-%endif
+%description -n python3-%{modname} %_description
 
 %prep
 %autosetup -n %{modname}-%{version} -p1
 
-# remove binaries packaged by upstream
-rm -f tests/fake-curl/libcurl/*.so
-
-# remove a test-case that relies on sftp://web.sourceforge.net being available
-rm -f tests/ssh_key_cb_test.py
-
-# remove a test-case that fails in Koji
-rm -f tests/seek_cb_test.py
-
-# remove tests depending on the 'flaky' nose plug-in (not available in Fedora)
-grep '^import flaky' -r tests | cut -d: -f1 | xargs rm -fv
-
-# drop options that are not supported by nose in Fedora
-sed -e 's/ --show-skipped//' \
-    -e 's/ --with-flaky//' \
-    -i tests/run.sh
+# use %%{python3} instead of python to invoke tests
+sed -e 's|python |%{python3} |' -i tests/ext/test-suite.sh
+%py3_shebang_fix tests/*.py setup.py
 
 %build
-%if %{with python2}
-%py2_build -- --with-openssl
-%endif
-%if %{with python3}
 %py3_build -- --with-openssl
-%endif
 
 %install
 export PYCURL_SSL_LIBRARY=openssl
-%if %{with python2}
-%py2_install
-%endif
-%if %{with python3}
 %py3_install
-%endif
 rm -rf %{buildroot}%{_datadir}/doc/pycurl
 
-%if %{with python3}
+%if %{with tests}
 %check
+# relax crypto policy for the test-suite to make it pass again (#1863711)
+export OPENSSL_SYSTEM_CIPHERS_OVERRIDE=XXX
+export OPENSSL_CONF=
+
 export PYTHONPATH=%{buildroot}%{python3_sitearch}
 export PYCURL_SSL_LIBRARY=openssl
 export PYCURL_VSFTPD_PATH=vsftpd
 
-# relax crypto policy for the test-suite to make it pass again (#1611739)
-export OPENSSL_SYSTEM_CIPHERS_OVERRIDE=XXX
-export OPENSSL_CONF=
-
-make test PYTHON=%{__python3} NOSETESTS="nosetests-%{python3_version} -v" PYFLAKES=:
-rm -fv tests/fake-curl/libcurl/*.so
+# disable test_http_version_3 since curl in Fedora does not support it (#2175216)
+# disable tests incompatible with curl 8.4.0 and newer
+export PYTEST_ADDOPTS="--ignore examples -m 'not online'"
+%py3_test_envvars make test PYTHON='%{python3}' PYTEST="%{__pytest}" PYFLAKES=true
 %endif
 
-%if %{with python2}
-%files -n python2-%{modname}
-%license COPYING-LGPL COPYING-MIT
-%doc ChangeLog README.rst examples doc tests
-%{python2_sitearch}/curl/
-%{python2_sitearch}/%{modname}.so
-%{python2_sitearch}/%{modname}-%{version}-*.egg-info
-%endif
-
-%if %{with python3}
 %files -n python3-%{modname}
 %license COPYING-LGPL COPYING-MIT
-%doc ChangeLog README.rst examples doc tests
+%doc ChangeLog README.rst examples doc
 %{python3_sitearch}/curl/
 %{python3_sitearch}/%{modname}.*.so
 %{python3_sitearch}/%{modname}-%{version}-*.egg-info
-%endif
 
 %changelog
-* Wed Jan 22 2020 Kamil Dudka <kdudka@redhat.com> - 7.43.0.2-4
-- fix populating list of decoded strings (#1792213)
-- fix programming mistakes detected by static analyzers (#1666003)
+* Sat Jan 18 2025 Fedora Release Engineering <releng@fedoraproject.org> - 7.45.4-2
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_42_Mass_Rebuild
 
-* Thu Dec 20 2018 Kamil Dudka <kdudka@redhat.com> - 7.43.0.2-3
-- drop build-time (%%check-only) dependency on pyflakes (#1661168)
+* Fri Dec 13 2024 Lukáš Zaoral <lzaoral@redhat.com> - 7.45.4-1
+- Update to 7.45.4 (#2332217)
 
-* Tue Aug 07 2018 Kamil Dudka <kdudka@redhat.com> - 7.43.0.2-2
-- relax crypto policy for the test-suite to make it pass again (#1611739)
+* Fri Jul 19 2024 Fedora Release Engineering <releng@fedoraproject.org> - 7.45.3-4
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_41_Mass_Rebuild
+
+* Sun Jun 09 2024 Python Maint <python-maint@redhat.com> - 7.45.3-3
+- Rebuilt for Python 3.13
+
+* Wed Apr 24 2024 Miro Hrončok <mhroncok@redhat.com> - 7.45.3-2
+- Use flask for testing, rather than bottle, to unblock Python 3.13 rebuild
+
+* Wed Apr 03 2024 Lukáš Zaoral <lzaoral@redhat.com> - 7.45.3-1
+- rebase to latest upstream version (rhbz#2264713)
+- remove Python 2 support
+
+* Mon Feb 12 2024 Lukáš Zaoral <lzaoral@redhat.com> - 7.45.2-11
+- require libcurl-full for the test suite
+
+* Fri Jan 26 2024 Fedora Release Engineering <releng@fedoraproject.org> - 7.45.2-10
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_40_Mass_Rebuild
+
+* Mon Jan 22 2024 Lukáš Zaoral <lzaoral@redhat.com> - 7.45.2-9
+- fix FTBFS on Rawhide
+
+* Mon Jan 22 2024 Fedora Release Engineering <releng@fedoraproject.org> - 7.45.2-8
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_40_Mass_Rebuild
+
+* Fri Sep 15 2023 Lukáš Zaoral <lzaoral@redhat.com> - 7.45.2-7
+- do not package tests as documentation
+
+* Fri Sep 15 2023 Lukáš Zaoral <lzaoral@redhat.com> - 7.45.2-6
+- migrate to SPDX license format
+
+* Fri Jul 21 2023 Fedora Release Engineering <releng@fedoraproject.org> - 7.45.2-5
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_39_Mass_Rebuild
+
+* Wed Jun 28 2023 Python Maint <python-maint@redhat.com> - 7.45.2-4
+- Rebuilt for Python 3.12
+
+* Tue Mar 07 2023 Lukáš Zaoral <lzaoral@redhat.com> - 7.45.2-3
+- temporarily disable test_http_version_3 (rhbz#2175216)
+
+* Fri Jan 20 2023 Fedora Release Engineering <releng@fedoraproject.org> - 7.45.2-2
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_38_Mass_Rebuild
+
+* Fri Dec 16 2022 Kamil Dudka <kdudka@redhat.com> - 7.45.2-1
+- update to 7.45.2 (#2154427)
+
+* Fri Jul 22 2022 Fedora Release Engineering <releng@fedoraproject.org> - 7.45.1-4
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_37_Mass_Rebuild
+
+* Mon Jun 13 2022 Python Maint <python-maint@redhat.com> - 7.45.1-3
+- Rebuilt for Python 3.11
+
+* Tue May 03 2022 Lukáš Zaoral <lzaoral@redhat.com> - 7.45.1-2
+- fix failing test-suite with curl 7.83+
+
+* Tue Mar 15 2022 Lukáš Zaoral <lzaoral@redhat.com> - 7.45.1-1
+- update to 7.45.1 (#2062500)
+- do not ship tests/__pycache__
+
+* Fri Jan 21 2022 Fedora Release Engineering <releng@fedoraproject.org> - 7.44.1-5
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_36_Mass_Rebuild
+
+* Wed Nov 03 2021 Lukáš Zaoral <lzaoral@redhat.com> - 7.44.1-4
+- do not use deprecated unittest features (#2019410)
+
+* Fri Sep 17 2021 Scott Talbert <swt@techie.net> - 7.44.1-3
+- Cleanup test overrides & enable more tests
+
+* Tue Sep 14 2021 Sahana Prasad <sahana@redhat.com> - 7.44.1-2
+- Rebuilt with OpenSSL 3.0.0
+
+* Mon Aug 16 2021 Kamil Dudka <kdudka@redhat.com> - 7.44.1-1
+- update to 7.44.1
+
+* Tue Aug 10 2021 Kamil Dudka <kdudka@redhat.com> - 7.44.0-1
+- update to 7.44.0
+
+* Fri Jul 23 2021 Fedora Release Engineering <releng@fedoraproject.org> - 7.43.0.6-10
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_35_Mass_Rebuild
+
+* Tue Jul 20 2021 Kamil Dudka <kdudka@redhat.com> - 7.43.0.6-9
+- use release tarball uploaded by upstream
+
+* Thu Jun 03 2021 Python Maint <python-maint@redhat.com> - 7.43.0.6-8
+- Rebuilt for Python 3.10
+
+* Thu Jun 03 2021 Kamil Dudka <kdudka@redhat.com> - 7.43.0.6-7
+- skip tests which are incompatible with recent releases of libcurl (#1965235)
+
+* Wed Feb 17 2021 Kamil Dudka <kdudka@redhat.com> - 7.43.0.6-5
+- temporarily remove a failing test-case (#1927655)
+
+* Wed Jan 27 2021 Fedora Release Engineering <releng@fedoraproject.org> - 7.43.0.6-4
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_34_Mass_Rebuild
+
+* Mon Jan 18 2021 Kamil Dudka <kdudka@redhat.com> - 7.43.0.6-3
+- make build dependencies for upstream tests optional
+
+* Tue Oct 27 2020 Kamil Dudka <kdudka@redhat.com> - 7.43.0.6-2
+- make the code compile against python-3.10.0a1 (#1890442)
+
+* Thu Sep 03 2020 Kamil Dudka <kdudka@redhat.com> - 7.43.0.6-1
+- update to 7.43.0.6
+
+* Tue Aug 04 2020 Kamil Dudka <kdudka@redhat.com> - 7.43.0.5-6
+- relax crypto policy for the test-suite to make it pass again (#1863711)
+
+* Sat Aug 01 2020 Fedora Release Engineering <releng@fedoraproject.org> - 7.43.0.5-5
+- Second attempt - Rebuilt for
+  https://fedoraproject.org/wiki/Fedora_33_Mass_Rebuild
+
+* Wed Jul 29 2020 Fedora Release Engineering <releng@fedoraproject.org> - 7.43.0.5-4
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_33_Mass_Rebuild
+
+* Tue Jun 23 2020 Kamil Dudka <kdudka@redhat.com> - 7.43.0.5-3
+- do not use discontinued %%_python_bytecompile_extra macro
+- explicitly require python3-setuptools for build
+
+* Sat May 23 2020 Miro Hrončok <mhroncok@redhat.com> - 7.43.0.5-2
+- Rebuilt for Python 3.9
+
+* Thu Jan 30 2020 Kamil Dudka <kdudka@redhat.com> - 7.43.0.5-1
+- update to 7.43.0.5
+
+* Wed Jan 15 2020 Kamil Dudka <kdudka@redhat.com> - 7.43.0.4-1
+- update to 7.43.0.4
+
+* Fri Nov 15 2019 Kamil Dudka <kdudka@redhat.com> - 7.43.0.2-10
+- do not build python2-pycurl on f32+
+
+* Tue Sep 24 2019 Miro Hrončok <mhroncok@redhat.com> - 7.43.0.2-9
+- Drop unused Python 2 BuildRequires
+
+* Thu Aug 15 2019 Miro Hrončok <mhroncok@redhat.com> - 7.43.0.2-8
+- Rebuilt for Python 3.8
+
+* Fri Jul 26 2019 Fedora Release Engineering <releng@fedoraproject.org> - 7.43.0.2-7
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_31_Mass_Rebuild
+
+* Sun Feb 03 2019 Kamil Dudka <kdudka@redhat.com> - 7.43.0.2-6
+- reintroduce the python2-pycurl subpackage on Fedora (#1672061)
+
+* Sat Feb 02 2019 Fedora Release Engineering <releng@fedoraproject.org> - 7.43.0.2-5
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_30_Mass_Rebuild
+
+* Tue Jan 29 2019 Kamil Dudka <kdudka@redhat.com> - 7.43.0.2-4
+- fix programming mistakes detected by static analyzers
+
+* Sat Jul 14 2018 Fedora Release Engineering <releng@fedoraproject.org> - 7.43.0.2-3
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_29_Mass_Rebuild
+
+* Fri Jun 15 2018 Miro Hrončok <mhroncok@redhat.com> - 7.43.0.2-2
+- Rebuilt for Python 3.7
 
 * Mon Jun 04 2018 Kamil Dudka <kdudka@redhat.com> - 7.43.0.2-1
 - update to 7.43.0.2
